@@ -1,0 +1,6 @@
+district_id,district_name,region,latitude,longitude,population_exposed,hospitals_count,shelters_available,critical_rain_mm_24h,critical_river_discharge_m3s
+DIST-01,Wayanad,Kerala IN,11.6854,76.1320,840000,14,42,115,450
+DIST-02,Hyderabad Urban,Telangana IN,17.3850,78.4867,4200000,68,120,95,800
+DIST-03,Sylhet Basin,Sylhet BD,24.8949,91.8687,1350000,19,55,140,1200
+DIST-04,Travis Floodplain,Texas US,30.2672,-97.7431,610000,11,30,105,600
+DIST-05,Rhine Delta South,Rotterdam NL,51.9244,4.4777,1100000,16,48,65,2400
