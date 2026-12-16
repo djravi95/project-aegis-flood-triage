@@ -36,17 +36,24 @@ However, monolithic AI prototypes break down in production for three reasons:
 
 ```mermaid
 flowchart TB
-    A[Trigger: District Query<br/>e.g. DIST-01 Wayanad] --> B[District Infra Baseline<br/>Hospitals • Shelters • Thresholds]
-    B --> C1[Branch 1: Live Open-Meteo<br/>24h Precipitation API]
-    B --> C2[Branch 2: Live Open-Meteo<br/>GloFAS River Flood API]
-    B --> C3[Branch 3: Emergency SOP<br/>Policy Rules Lookup]
-    C1 & C2 & C3 --> D[Merge Context Packet]
-    D --> E[Deterministic Risk & FinOps Scorer<br/>Hazard Ratios • SOP Binding • Cost Tier]
-    E --> F{FinOps & Severity Router}
-    F -->|LOW / MODERATE| G[Tier 1: Flash Routine Digest<br/>~$0.0004 / run]
-    F -->|SEVERE| H[Tier 2: Tactical Evacuation Briefing<br/>~$0.0032 / run]
-    H --> I[Commander HITL Approval Gate<br/>Gmail Wait for Response]
-    G --> J[[Sub-Workflow:<br/>Sub_Aegis_Audit_FinOps_Logger]]
+    A["Trigger: District Query<br/>e.g. DIST-01 Wayanad"] --> B["District Infra Baseline<br/>Hospitals | Shelters | Thresholds"]
+    B --> C1["Branch 1: Live Open-Meteo<br/>24h Precipitation API"]
+    B --> C2["Branch 2: Live Open-Meteo<br/>GloFAS River Flood API"]
+    B --> C3["Branch 3: Emergency SOP<br/>Policy Rules Lookup"]
+    C1 --> D["Merge Context Packet"]
+    C2 --> D
+    C3 --> D
+    D --> E["Deterministic Risk & FinOps Scorer<br/>Hazard Ratios | SOP Binding | Cost Tier"]
+    E --> F{"FinOps & Severity Router"}
+    F -->|LOW / MODERATE| G["Tier 1: Flash Routine Digest<br/>~$0.0004 / run"]
+    F -->|SEVERE| H["Tier 2: Tactical Evacuation Briefing<br/>~$0.0032 / run"]
+    H --> I["Commander HITL Approval Gate<br/>Gmail Wait for Response"]
+    G --> J[["Sub-Workflow:<br/>Sub_Aegis_Audit_FinOps_Logger"]]
     I --> J
-    J --> K[(Aegis Audit & FinOps Log)]
-    ERR[[Global_Error_Circuit_Breaker<br/>Error Trigger]] -.-> DLQ[(Dead-Letter Queue)]
+    J --> K[("Aegis Audit & FinOps Log")]
+    ERR[["Global_Error_Circuit_Breaker<br/>Error Trigger"]] -.-> DLQ[("Dead-Letter Queue")]
+```
+
+## Author
+**Dheeraj Ravi** — Enterprise AI & Data Solutions Consultant | [LinkedIn](https://www.linkedin.com/in/dheerajravi995)
+
