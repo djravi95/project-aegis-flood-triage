@@ -1,0 +1,4 @@
+sop_id,severity_tier,trigger_condition,mandatory_protocol,sla_minutes,requires_commander_hitl
+SOP-LOW-01,LOW,Rainfall < 50% of critical threshold AND river discharge normal,Continue automated hourly telemetry monitoring; issue standard daily digest.,240,FALSE
+SOP-MOD-02,MODERATE,Rainfall 50%-99% of critical threshold OR elevated river flow,Place district hospital backup generators on standby; pre-position mobile pumps.,60,FALSE
+SOP-SEV-03,SEVERE,Rainfall >= 100% of critical threshold OR river discharge >= critical limit,Activate Tier-2 Evacuation Protocol; open municipal shelters; alert Red Cross & emergency dispatch.,15,TRUE
