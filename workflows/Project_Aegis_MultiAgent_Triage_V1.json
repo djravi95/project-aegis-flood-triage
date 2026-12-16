@@ -1,0 +1,614 @@
+{
+  "name": "Project_Aegis_MultiAgent_Triage_V1",
+  "nodes": [
+    {
+      "parameters": {
+        "url": "=https://api.open-meteo.com/v1/forecast?latitude={{ $json.latitude }}&longitude={{ $json.longitude }}&daily=precipitation_sum,rain_sum&forecast_days=1&timezone=UTC\n",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        528,
+        -224
+      ],
+      "id": "8d056408-34ce-486b-99a4-937157881b86",
+      "name": "Fetch-Live-Weather-Precipitation"
+    },
+    {
+      "parameters": {
+        "formTitle": "Project_Aegis_Form",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "district_id"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.8,
+      "position": [
+        0,
+        0
+      ],
+      "id": "050cb99e-c57f-4185-8b7f-43647ad728c2",
+      "name": "Project_Aegis_District_Submission",
+      "webhookId": "2545f775-60c2-4854-a017-ea7631b9baef"
+    },
+    {
+      "parameters": {
+        "url": "=https://flood-api.open-meteo.com/v1/flood?latitude={{ $json.latitude }}&longitude={{ $json.longitude }}&daily=river_discharge&forecast_days=1\n",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        528,
+        0
+      ],
+      "id": "8465cf54-40b7-4d21-987b-86ba81a4d926",
+      "name": "Fetch Live River Flood"
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "https://docs.google.com/spreadsheets/d/1MoWXO2uBH8T3b_DsglIt1nqReH2V63DEzNMH-eaN9uA/edit?gid=0#gid=0",
+          "mode": "url"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Emergency_SOP_Rules",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        528,
+        224
+      ],
+      "id": "e0432690-079e-4386-937e-0a43ce35ca53",
+      "name": "Emergency SOP Rules Lookup",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "p97CfnPXxhTKb5NH",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "numberInputs": 3
+      },
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.3,
+      "position": [
+        800,
+        -64
+      ],
+      "id": "397ba52b-5918-4839-930c-e087833e4ed8",
+      "name": "Merge"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 1. Pull merged items (Weather, River Flood, and 3 SOP Policy rows) + District Baseline\nconst items = $input.all().map((i) => i.json);\nconst infra = $('Get District Infra').first().json;\nconst form = $('Project_Aegis_District_Submission').first().json;\n\n// Extract live weather & flood telemetry safely\nconst weatherItem = items.find((x) => x.daily && x.daily.precipitation_sum !== undefined);\nconst floodItem = items.find((x) => x.daily && x.daily.river_discharge !== undefined);\nconst sopRows = items.filter((x) => x.sop_id !== undefined);\n\nconst livePrecipMm = Number(weatherItem?.daily?.precipitation_sum?.[0] ?? 0);\nconst liveDischargeM3s = Number(floodItem?.daily?.river_discharge?.[0] ?? 0);\n\nconst critRainMm = Number(infra.critical_rain_mm_24h ?? 100);\nconst critDischargeM3s = Number(infra.critical_river_discharge_m3s ?? 500);\n\n// 2. Deterministic Hydrological Ratio Math (No LLM guessing)\nconst rainRatio = critRainMm > 0 ? livePrecipMm / critRainMm : 0;\nconst dischargeRatio = critDischargeM3s > 0 ? liveDischargeM3s / critDischargeM3s : 0;\nconst maxHazardRatio = Math.max(rainRatio, dischargeRatio);\n\nlet computedSeverity = 'LOW';\nif (rainRatio >= 1.0 || dischargeRatio >= 1.0) {\n  computedSeverity = 'SEVERE';\n} else if (rainRatio >= 0.5 || dischargeRatio >= 0.5) {\n  computedSeverity = 'MODERATE';\n}\n\n// 3. Match Exact Emergency SOP Policy Rule\nconst matchedSop =\n  sopRows.find((s) => String(s.severity_tier).toUpperCase() === computedSeverity) ||\n  sopRows[0] || {\n    sop_id: 'SOP-FALLBACK',\n    mandatory_protocol: 'Escalate to duty officer for manual assessment.',\n    sla_minutes: 30,\n    requires_commander_hitl: 'TRUE',\n  };\n\n// 4. FinOps Tiered Model Routing Decision\n// Routine LOW/MODERATE -> Tier 1 (Flash summary, ~$0.0004/run)\n// High-stakes SEVERE -> Tier 2 (Deep Tactical Briefing + Commander HITL, ~$0.0032/run)\nconst isSevere = computedSeverity === 'SEVERE';\nconst modelTierUsed = isSevere\n  ? 'TIER_2_REASONING_TACTICAL'\n  : 'TIER_1_FLASH_DIGEST';\nconst estimatedCostUsd = isSevere ? 0.0032 : 0.0004;\n\nconst runSuffix = Math.random().toString(16).slice(2, 10).toUpperCase().padEnd(8, '0');\n\nreturn [\n  {\n    json: {\n      run_id: `AEGIS-${runSuffix}`,\n      timestamp_utc: form.submittedAt || new Date().toISOString(),\n      district_id: infra.district_id,\n      district_name: infra.district_name,\n      region: infra.region,\n      population_exposed: Number(infra.population_exposed ?? 0),\n      hospitals_count: Number(infra.hospitals_count ?? 0),\n      shelters_available: Number(infra.shelters_available ?? 0),\n      live_precip_24h_mm: livePrecipMm,\n      critical_rain_mm_24h: critRainMm,\n      live_river_discharge_m3s: liveDischargeM3s,\n      critical_river_discharge_m3s: critDischargeM3s,\n      max_hazard_ratio: Number(maxHazardRatio.toFixed(2)),\n      computed_severity: computedSeverity,\n      sop_applied: matchedSop.sop_id,\n      mandatory_protocol: matchedSop.mandatory_protocol,\n      sla_minutes: Number(matchedSop.sla_minutes ?? 60),\n      requires_commander_hitl:\n        String(matchedSop.requires_commander_hitl).toUpperCase() === 'TRUE',\n      model_tier_used: modelTierUsed,\n      estimated_cost_usd: estimatedCostUsd,\n    },\n  },\n];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1024,
+        -48
+      ],
+      "id": "51220963-dd29-4aef-8d80-23286e948ef8",
+      "name": "Deterministic Risk & FinOps Scorer"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "6c8f69c1-d07b-4a89-9285-52965d50a39d",
+              "leftValue": "={{ $json.computed_severity }}",
+              "rightValue": "SEVERE",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        1344,
+        -64
+      ],
+      "id": "d7014a3c-66cf-4152-bca7-e051e7ccaa38",
+      "name": "FinOps & Severity Router"
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "https://docs.google.com/spreadsheets/d/1MoWXO2uBH8T3b_DsglIt1nqReH2V63DEzNMH-eaN9uA/edit?gid=1007241366#gid=1007241366",
+          "mode": "url"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "District_Infra_Baseline",
+          "mode": "name"
+        },
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "district_id",
+              "lookupValue": "={{ $json.district_id }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        224,
+        0
+      ],
+      "id": "ff7e7d33-82b3-4668-b111-daaa93706beb",
+      "name": "Get District Infra",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "p97CfnPXxhTKb5NH",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Generate a concise 3-bullet operational weather & flood monitoring digest for District {{ $json.district_name }} ({{ $json.district_id }}).\n- Live 24h Rainfall: {{ $json.live_precip_24h_mm }} mm (Threshold: {{ $json.critical_rain_mm_24h }} mm)\n- Live River Discharge: {{ $json.live_river_discharge_m3s }} m3/s (Threshold: {{ $json.critical_river_discharge_m3s }} m3/s)\n- Computed Severity: {{ $json.computed_severity }}\n- Mandatory SOP ({{ $json.sop_applied }} — SLA {{ $json.sla_minutes }} mins): {{ $json.mandatory_protocol }}\nKeep it under 80 words. Cite the SOP ID explicitly.\n",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        1664,
+        32
+      ],
+      "id": "deb9cf3f-5680-4468-b790-b0a6aa66ba3f",
+      "name": "Flash Routine Digest"
+    },
+    {
+      "parameters": {
+        "options": {
+          "temperature": 0
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        1664,
+        288
+      ],
+      "id": "293a849e-ff83-4582-b47a-3262b84b55d4",
+      "name": "Google Gemini Chat Model",
+      "credentials": {
+        "googlePalmApi": {
+          "id": null,
+          "name": "",
+          "__aiGatewayManaged": true
+        }
+      }
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=CRITICAL FLOOD ALERT: Draft an actionable emergency commander briefing for {{ $json.district_name }} ({{ $json.region }}).\nTelemetry:\n- 24h Rainfall: {{ $json.live_precip_24h_mm }} mm vs {{ $json.critical_rain_mm_24h }} mm threshold\n- River Discharge: {{ $json.live_river_discharge_m3s }} m3/s vs {{ $json.critical_river_discharge_m3s }} m3/s threshold\n- Exposed Population: {{ $json.population_exposed }} | Hospitals: {{ $json.hospitals_count }} | Shelters: {{ $json.shelters_available }}\n- Mandatory SOP ({{ $json.sop_applied }} — SLA {{ $json.sla_minutes }} mins): {{ $json.mandatory_protocol }}\n\nProvide: (1) Immediate 15-minute command actions, (2) Hospital & shelter allocation priorities, and (3) Exact SOP compliance citation.\n",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        1680,
+        -432
+      ],
+      "id": "e32ff607-e71b-4925-8dee-5de2db20d648",
+      "name": "Severe Tactical Briefing + Commander HITL",
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "options": {
+          "temperature": 0
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        1680,
+        -208
+      ],
+      "id": "4a6b5ce4-4d70-4e71-8f8a-49efae693785",
+      "name": "Google Gemini Chat Model1",
+      "credentials": {
+        "googlePalmApi": {
+          "id": null,
+          "name": "",
+          "__aiGatewayManaged": true
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "sendAndWait",
+        "sendTo": "reviewer@gmail.com",
+        "subject": "=[URGENT HITL] {{ $('Deterministic Risk & FinOps Scorer').item.json.district_name }} — {{ $('Deterministic Risk & FinOps Scorer').item.json.computed_severity }} ({{ $('Deterministic Risk & FinOps Scorer').item.json.run_id }})",
+        "message": "={{ $json.text }}",
+        "approvalOptions": {
+          "values": {
+            "approvalType": "double"
+          }
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        2032,
+        -432
+      ],
+      "id": "16624469-cd1c-424e-865f-594318143934",
+      "name": "Tactical Evacuation Briefing",
+      "webhookId": "25e59406-37cb-4767-8772-74c4924710c7",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "uAT7HDKfXyHKkqGi",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "f4e3mO268tbaPKni",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/f4e3mO268tbaPKni",
+          "cachedResultName": "Sub_Aegis_Audit_FinOps_Logger"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        2256,
+        -432
+      ],
+      "id": "c75b19ca-d891-488e-8df6-547485a1009e",
+      "name": "Call 'Sub_Aegis_Audit_FinOps_Logger'"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "f4e3mO268tbaPKni",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/f4e3mO268tbaPKni",
+          "cachedResultName": "Sub_Aegis_Audit_FinOps_Logger"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        2352,
+        -160
+      ],
+      "id": "c988348f-3329-406e-acbb-0ebee05e5f47",
+      "name": "Call 'Sub_Aegis_Audit_FinOps_Logger'1"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "88949c14-85a3-469d-869d-5dea48634dac",
+              "name": "run_id",
+              "value": "={{ $('Deterministic Risk & FinOps Scorer').item.json.run_id }}",
+              "type": "string"
+            },
+            {
+              "id": "e6b970f2-7823-430d-a3ce-1d9d70753f30",
+              "name": "timestamp_utc",
+              "value": "={{ $('Deterministic Risk & FinOps Scorer').item.json.timestamp_utc }}",
+              "type": "string"
+            },
+            {
+              "id": "38628e3d-bc36-43f0-b8f3-aea520d2b858",
+              "name": "district_id",
+              "value": "={{ $('Deterministic Risk & FinOps Scorer').item.json.district_id }}",
+              "type": "string"
+            },
+            {
+              "id": "ab6c04ff-7afa-49ee-87e6-5dea568d8b4b",
+              "name": "district_name",
+              "value": "={{ $('Deterministic Risk & FinOps Scorer').item.json.district_name }}",
+              "type": "string"
+            },
+            {
+              "id": "ba009697-57fe-4793-91c1-fa581d86005c",
+              "name": "live_precip_24h_mm",
+              "value": "={{ $('Deterministic Risk & FinOps Scorer').item.json.live_precip_24h_mm }}",
+              "type": "string"
+            },
+            {
+              "id": "ccb12440-b22b-4266-86f5-d25242646663",
+              "name": "live_river_discharge_m3s",
+              "value": "={{ $('Deterministic Risk & FinOps Scorer').item.json.live_river_discharge_m3s }}",
+              "type": "string"
+            },
+            {
+              "id": "16918718-b4e7-4e66-9e09-be1775e00795",
+              "name": "computed_severity",
+              "value": "={{ $('Deterministic Risk & FinOps Scorer').item.json.computed_severity }}",
+              "type": "string"
+            },
+            {
+              "id": "b235ed8f-a578-4a88-a305-98d7d27f196f",
+              "name": "model_tier_used",
+              "value": "={{ $('Deterministic Risk & FinOps Scorer').item.json.model_tier_used }}",
+              "type": "string"
+            },
+            {
+              "id": "273115d9-0036-4eb9-ac4c-6c84dc4de98d",
+              "name": "estimated_cost_usd",
+              "value": "={{ $('Deterministic Risk & FinOps Scorer').item.json.estimated_cost_usd }}",
+              "type": "string"
+            },
+            {
+              "id": "8bd8782a-7c79-4fa7-91af-56db63dd328b",
+              "name": "sop_applied",
+              "value": "={{ $('Deterministic Risk & FinOps Scorer').item.json.sop_applied }}",
+              "type": "string"
+            },
+            {
+              "id": "b79c6561-fed4-4b19-820b-4443df24f505",
+              "name": "requires_commander_hitl",
+              "value": "={{ $('Deterministic Risk & FinOps Scorer').item.json.requires_commander_hitl }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        2064,
+        -144
+      ],
+      "id": "d1fdca61-3823-4bff-945e-19455dc7c08d",
+      "name": "Edit Fields"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Project_Aegis_District_Submission": {
+      "main": [
+        [
+          {
+            "node": "Get District Infra",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch-Live-Weather-Precipitation": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Live River Flood": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Emergency SOP Rules Lookup": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    },
+    "Merge": {
+      "main": [
+        [
+          {
+            "node": "Deterministic Risk & FinOps Scorer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Deterministic Risk & FinOps Scorer": {
+      "main": [
+        [
+          {
+            "node": "FinOps & Severity Router",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get District Infra": {
+      "main": [
+        [
+          {
+            "node": "Fetch-Live-Weather-Precipitation",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Fetch Live River Flood",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Emergency SOP Rules Lookup",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "FinOps & Severity Router": {
+      "main": [
+        [
+          {
+            "node": "Severe Tactical Briefing + Commander HITL",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Flash Routine Digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Flash Routine Digest",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model1": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Severe Tactical Briefing + Commander HITL",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Severe Tactical Briefing + Commander HITL": {
+      "main": [
+        [
+          {
+            "node": "Tactical Evacuation Briefing",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tactical Evacuation Briefing": {
+      "main": [
+        [
+          {
+            "node": "Call 'Sub_Aegis_Audit_FinOps_Logger'",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Flash Routine Digest": {
+      "main": [
+        [
+          {
+            "node": "Edit Fields",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Edit Fields": {
+      "main": [
+        [
+          {
+            "node": "Call 'Sub_Aegis_Audit_FinOps_Logger'1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "errorWorkflow": "GQ94KYzW5cwJOwFs",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
+  },
+  "versionId": "4bbbec2e-82b9-41f0-aeb0-ea0e66f07a90",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "9a18415b4a2ff8df5115586e33c779a36d71b69de6726020c137899285f6a3d8"
+  },
+  "nodeGroups": [],
+  "id": "TgQwdHsIeamA3ZM4",
+  "tags": []
+}
